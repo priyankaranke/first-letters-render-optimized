@@ -77,4 +77,8 @@ restart/recreation receipts, persistent404, transient503 and truncation retries,
 changed-byte rejection, allowlisting, protected-capacity507, and v3 HEAD/GET
 discovery with preserved v2 claims/bytes and explicit unexpected200 rejection.
 All pass.
-Real native CT prefetch/renderer coverage validation belongs to integration.
+Real integration also succeeded: all 3,801 planned native chunks (7.73 GB) were
+durably staged in 51.10 seconds, reused for a complete 31-plane native render,
+and released after TIFF fsync. The full output matched the existing pinned
+reference band at all 4,047,360 uint8 pixels. Last-consumer release left zero
+payload bytes and retained the recreation ledger; cache OOM events stayed zero.

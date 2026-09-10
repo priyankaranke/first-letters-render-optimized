@@ -93,7 +93,11 @@ def stage_native_ct(case,out,cpus,progress):
     case['geometry_fingerprint']=geometry_fingerprint(case);atomic(out/'case.json',case)
     progress.update(phase='prefetching_native_ct',planned_native_chunks=len(keys));atomic(out/'render-progress.json',progress)
     started=time.monotonic();result=cache_call('prefetch',dict(case_id=case['id']))
-    progress['native_prefetch_seconds']=time.monotonic()-started
+    if result.get('ready',0)+result.get('missing',0)!=len(keys):
+        raise RuntimeError('Durable native chunk stage did not account for every planned key')
+    elapsed=time.monotonic()-started
+    if 'native_prefetch_seconds' in progress:progress['native_prefetch_reuse_seconds']=elapsed
+    else:progress['native_prefetch_seconds']=elapsed
     case['native_ct_stage']=result;atomic(out/'case.json',case);atomic(out/'render-progress.json',progress)
     return case,proxy
 
@@ -184,12 +188,27 @@ def render(case,ignore_hold=False):
             '--log-path',work+'/vc-render.log'],cpus,threads=len(cpulist))
         progress['render_seconds']=time.monotonic()-started;atomic(progresspath,progress)
     composite=valid=shape=None
+    comparison_path=out/'sampling-comparison/comparison.json'
+    reference_band=json.loads(comparison_path.read_text()) if comparison_path.exists() else None
     for index in range(31):
         data=np.asarray(Image.open(stackdir/f'{index:02d}.tif'))
         if data.dtype!=np.uint8 or data.ndim!=2 or (shape and data.shape!=shape):raise RuntimeError('Invalid canonical native TIFF stack')
         if shape is None:shape=data.shape;composite=np.zeros(shape,np.uint8);valid=np.zeros(shape,bool)
+        if case.get('canonical_render_shape') and list(data.shape)!=case['canonical_render_shape'][1:]:
+            raise RuntimeError('Rendered canvas differs from canonical native chunk plan')
+        if reference_band:
+            reference=np.asarray(Image.open(out/'sampling-comparison/baseline/rendered-31'/f'{index:02d}.tif'))
+            y=reference_band['crop_y'];height=reference_band['crop_height']
+            if not np.array_equal(data[y:y+height],reference):
+                raise RuntimeError('Cached full render differs from existing pinned native reference band')
+        # The cache may release its last source copy after publication. Commit
+        # every completed TIFF to disk before asserting that consumer is done.
+        with (stackdir/f'{index:02d}.tif').open('rb') as stream:os.fsync(stream.fileno())
         valid|=data>0
         if 14<=index<=17:np.maximum(composite,data,out=composite)
+    directory_fd=os.open(stackdir,os.O_RDONLY|os.O_DIRECTORY)
+    try:os.fsync(directory_fd)
+    finally:os.close(directory_fd)
     Image.fromarray(composite).save(out/'middle4.png');Image.fromarray(valid.astype(np.uint8)*255).save(out/'valid.png')
     overview=Image.fromarray(composite);overview.thumbnail((1500,1500));overview.save(out/'overview.png')
     h,w=shape;pitch=float(case['hr_um']);meta=dict(case)
@@ -208,7 +227,10 @@ def render(case,ignore_hold=False):
     if case.get('native_ct_source_key'):
         try:
             released=cache_call('release',dict(case_id=case['id'],committed_tiffs=31))
-            case['native_ct_release']=released;meta['native_ct_release']=released
+            atomic(out/'native-ct-receipt.json',released)
+            summary={key:value for key,value in released.items() if key!='keys'}
+            summary['receipt']=str((out/'native-ct-receipt.json').relative_to(ROOT))
+            case['native_ct_release']=summary;meta['native_ct_release']=summary
             atomic(out/'case.json',case);atomic(out/'review.json',meta)
         except Exception as error:
             print('CT CACHE RELEASE PENDING',case['id'],str(error),flush=True)
