@@ -2,6 +2,12 @@
 
 Reusable migration and CPU optimization for the legacy VC3D segment preparation contract. Existing grown XYZ geometry is reused; published Lasagna geometry and review coordinates remain immutable.
 
+## Reusable source and run status
+
+The September 10, 2026 survey is stopped. This repository preserves its accepted implementation and completed measurements for future reuse. Publishing or checking out the code does not resume any jobs.
+
+The companion sources are [optimized inference](https://github.com/priyankaranke/pherc1447-iterative-ink/tree/codex/first-letters-ct-cache-budget/first-letters-ten-20260909/inference), [optimized grow](https://github.com/priyankaranke/first-letters-grow-optimized/tree/codex/grow-throughput), and the [production controller](https://github.com/priyankaranke/first-letters-grow-optimized/tree/codex/production-area-policy/production-policy). This repository supplies the shared `surface_sampling.py` and `volume_sampling.py` modules required by inference.
+
 ## Accepted production contract
 
 `geometry_contract = vc3d_legacy_flatboi50_uv20_alignz_v1`
@@ -15,7 +21,7 @@ Reusable migration and CPU optimization for the legacy VC3D segment preparation 
 
 Canonical child IDs append `-legacyuv20-v1`. Both case and review metadata retain `legacy_source_case_id`, full `logical_surface_id` ancestry, source geometry hashes, and a new geometry fingerprint. Never transfer polygon XY between changed UV layouts without a verified physical mapping. Existing owner rejections, holds, regrow requests, and scoped approvals remain authoritative.
 
-The coordinator's current size policy targets **15–30 cm²**, centered on **22.5 cm²**, for growth dispatched after the active growth batch finishes. The minimum qualifying area is **15 cm²**. Accepted surfaces in that range must not be automatically expanded; larger existing products remain preserved. Size eligibility and growth dispatch belong to the coordinator. The renderer reports actual grown and valid areas and renders the full supplied geometry, without clipping or resizing to a target area. Cache plans, recreation receipts and retention are independent of this size policy. The policy does not change the fixed 50 flatboi iterations, UV step 20, native 31-plane sampling, existing geometry fingerprints, or historical measurements below.
+Before the survey stopped, the coordinator targeted **15–30 cm²**, centered on **22.5 cm²**, with a **15 cm²** qualification floor. These are historical growth settings; the prior growth target is cancelled. Accepted surfaces in that range must not be automatically expanded; larger existing products remain preserved. Size eligibility and growth dispatch belong to the coordinator. The renderer reports actual grown and valid areas and renders the full supplied geometry, without clipping or resizing to a target area. Cache plans, recreation receipts and retention are independent of this size policy. The policy does not change the fixed 50 flatboi iterations, UV step 20, native 31-plane sampling, existing geometry fingerprints, or historical measurements below.
 
 ## Runtime and setup
 
