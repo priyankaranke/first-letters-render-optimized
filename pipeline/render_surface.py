@@ -52,7 +52,50 @@ def run_vc(args,cpus,threads=1):
     if args[0]=='flatboi':cmd[4:4]=['-e','LD_PRELOAD=/work/render-runtime/libpastix_affinity.so']
     if os.environ.get('FIRST_LETTERS_RENDER_CGROUP_PARENT'):
         cmd[4:4]=['--cgroup-parent='+os.environ['FIRST_LETTERS_RENDER_CGROUP_PARENT']]
+    if os.environ.get('FIRST_LETTERS_RENDER_CASE_ID'):
+        cmd[4:4]=['--label','first_letters.role=render','--label',
+                  'first_letters.case_id='+os.environ['FIRST_LETTERS_RENDER_CASE_ID']]
     print('VC',shlex.join(args),flush=True);subprocess.run(cmd,check=True)
+
+def cache_call(action,payload):
+    import requests
+    base=os.environ.get('FIRST_LETTERS_CT_CACHE_URL','http://127.0.0.1:23980').rstrip('/')
+    response=requests.post(base+'/control/'+action,json=payload,timeout=(10,3600))
+    response.raise_for_status();return response.json()
+
+def stage_native_ct(case,out,cpus,progress):
+    """Stage a claimed native footprint durably; never fall back to bbox HTTP."""
+    progress['phase']='native_chunk_planning';atomic(out/'render-progress.json',progress)
+    work='/work/'+str(out.relative_to(ROOT));planpath=out/'native-chunks.json'
+    source=cache_call('register',dict(url=case['volume_url']))
+    key=source['source_key'];base=os.environ.get('FIRST_LETTERS_CT_CACHE_URL','http://127.0.0.1:23980').rstrip('/')
+    proxy=base+'/'+key+'/'
+    if case.get('native_ct_metadata_hash') and case['native_ct_metadata_hash']!=source['metadata_hash']:
+        raise RuntimeError('Native CT metadata identity changed for immutable geometry revision')
+    if not planpath.exists():
+        started=time.monotonic()
+        run_vc(['/work/render-runtime/vc_render_tifxyz','-v',work+'/volume-cache','--remote-url',proxy,
+            '-g','0','--scale','1','-s',work+'/normalized-tifxyz','-n','31','--slice-step','1',
+            '--tif-output',work+'/plan-only','--pyramid','0','--chunk-plan-output',work+'/native-chunks.json',
+            '--log-path',work+'/native-plan.log'],cpus,threads=len(os.sched_getaffinity(0)))
+        progress['native_plan_seconds']=time.monotonic()-started
+    plan=json.loads(planpath.read_text());raw=json.loads(fetch(proxy+'0/.zarray'))
+    if plan['group']!=0 or plan['shape'][0]!=31 or plan['chunk_shape']!=raw['chunks']:
+        raise RuntimeError('Native chunk plan differs from source sampling contract')
+    sep=raw.get('dimension_separator','.')
+    keys=['0/'+sep.join(map(str,xyz)) for xyz in plan['chunks']]
+    cache_call('claim',dict(source_key=key,case_id=case['id'],keys=keys))
+    case.update(native_ct_source_key=key,native_ct_metadata_hash=source['metadata_hash'],
+        canonical_chunk_plan=str(planpath.relative_to(ROOT)),canonical_chunk_plan_sha256=digest_file(planpath),
+        canonical_render_shape=plan['shape'],geometry_shape=raw['shape'],
+        renderer_binary_sha256=digest_file(ROOT/'render-runtime/vc_render_tifxyz'),
+        sampling_column_block=128)
+    case['geometry_fingerprint']=geometry_fingerprint(case);atomic(out/'case.json',case)
+    progress.update(phase='prefetching_native_ct',planned_native_chunks=len(keys));atomic(out/'render-progress.json',progress)
+    started=time.monotonic();result=cache_call('prefetch',dict(case_id=case['id']))
+    progress['native_prefetch_seconds']=time.monotonic()-started
+    case['native_ct_stage']=result;atomic(out/'case.json',case);atomic(out/'render-progress.json',progress)
+    return case,proxy
 
 def native_source(case,out):
     """Apply growth-to-native affine before measuring UV-to-3D scale."""
@@ -132,10 +175,12 @@ def render(case,ignore_hold=False):
     if np.dtype(raw['dtype'])!=np.dtype('uint8'):raise RuntimeError('Expected native uint8 source; refuse intensity conversion')
     case=flatten(case,out,cpus,progress);stackdir=out/'rendered-31'
     if 'render_seconds' not in progress:
+        case,source_url=stage_native_ct(case,out,cpus,progress)
         progress['phase']='render31';atomic(progresspath,progress);work='/work/'+str(out.relative_to(ROOT));started=time.monotonic()
-        run_vc(['vc_render_tifxyz','-v',work+'/volume-cache','--remote-url',case['volume_url'],
+        run_vc(['/work/render-runtime/vc_render_tifxyz','-v',work+'/volume-cache','--remote-url',source_url,
             '-g','0','--scale','1','-s',work+'/normalized-tifxyz','-n','31','--slice-step','1',
             '--tif-output',work+'/rendered-31','--cache-gb','2','--pyramid','0',
+            '--sampling-column-block','128','--chunks-already-staged',
             '--log-path',work+'/vc-render.log'],cpus,threads=len(cpulist))
         progress['render_seconds']=time.monotonic()-started;atomic(progresspath,progress)
     composite=valid=shape=None
@@ -160,6 +205,13 @@ def render(case,ignore_hold=False):
         source_volume_url=case['volume_url'],source_revision=VC_IMAGE,ready_at=time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
         render_measurements={key:value for key,value in progress.items() if key.endswith('_seconds')})
     atomic(out/'review.json',meta);progress['phase']='ready';atomic(progresspath,progress)
+    if case.get('native_ct_source_key'):
+        try:
+            released=cache_call('release',dict(case_id=case['id'],committed_tiffs=31))
+            case['native_ct_release']=released;meta['native_ct_release']=released
+            atomic(out/'case.json',case);atomic(out/'review.json',meta)
+        except Exception as error:
+            print('CT CACHE RELEASE PENDING',case['id'],str(error),flush=True)
     print('SURFACE READY',case['id'],h,w,json.dumps(meta['render_measurements']),flush=True);return meta
 
 if __name__=='__main__':

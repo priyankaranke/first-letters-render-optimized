@@ -9,3 +9,4 @@ review/
 *.pt
 *.pth
 *.pem
+pipeline/render-runtime/vc_render_tifxyz

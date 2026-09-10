@@ -21,6 +21,8 @@ def geometry_fingerprint(case):
         values['geometry_contract']=case['geometry_contract']
         values['uv_origin']=case['pixel_coordinate_convention']
         values['render_config']=case['render_config']
+        if case.get('native_ct_metadata_hash'):
+            values['native_ct_metadata_hash']=case['native_ct_metadata_hash']
     else:
         values['uv_origin']='first mesh vertex; output centers=(index+0.5)*target_um'
     values['mesh']={}
