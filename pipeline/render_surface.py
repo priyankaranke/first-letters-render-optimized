@@ -169,7 +169,11 @@ def render(case,ignore_hold=False):
         if review.get('geometry_contract')!=GEOMETRY_CONTRACT:raise RuntimeError('Refusing to overwrite published geometry')
         return review
     progresspath=out/'render-progress.json';progress=json.loads(progresspath.read_text()) if progresspath.exists() else {}
-    while not ignore_hold and (ROOT/'engine.json').exists() and json.loads((ROOT/'engine.json').read_text()).get('defer_new_renders'):
+    # Production has already reserved this job's CPU and memory. Admission
+    # closes in the coordinator; an admitted child must finish to drain safely.
+    production_admitted=(os.environ.get('FIRST_LETTERS_RENDER_CGROUP_PARENT')=='firsttenhelpers.slice'
+                         and os.environ.get('FIRST_LETTERS_RENDER_CASE_ID')==case['id'])
+    while not (ignore_hold or production_admitted) and (ROOT/'engine.json').exists() and json.loads((ROOT/'engine.json').read_text()).get('defer_new_renders'):
         if progress.get('phase')!='waiting_for_engine_reload':
             progress['phase']='waiting_for_engine_reload';atomic(progresspath,progress);print('RENDER IDLE FOR ENGINE RELOAD',case['id'],flush=True)
         time.sleep(5)
