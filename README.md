@@ -15,6 +15,8 @@ Reusable migration and CPU optimization for the legacy VC3D segment preparation 
 
 Canonical child IDs append `-legacyuv20-v1`. Both case and review metadata retain `legacy_source_case_id`, full `logical_surface_id` ancestry, source geometry hashes, and a new geometry fingerprint. Never transfer polygon XY between changed UV layouts without a verified physical mapping. Existing owner rejections, holds, regrow requests, and scoped approvals remain authoritative.
 
+The coordinator's current size policy targets **15–30 cm²**, centered on **22.5 cm²**, for growth dispatched after the active growth batch finishes. The minimum qualifying area is **15 cm²**. Accepted surfaces in that range must not be automatically expanded; larger existing products remain preserved. Size eligibility and growth dispatch belong to the coordinator. The renderer reports actual grown and valid areas and renders the full supplied geometry, without clipping or resizing to a target area. Cache plans, recreation receipts and retention are independent of this size policy. The policy does not change the fixed 50 flatboi iterations, UV step 20, native 31-plane sampling, existing geometry fingerprints, or historical measurements below.
+
 ## Runtime and setup
 
 Pinned existing container image ID:
