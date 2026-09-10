@@ -1,0 +1,11 @@
+__pycache__/
+*.so
+build/
+review/
+*.tif
+*.tiff
+*.npy
+*.npz
+*.pt
+*.pth
+*.pem
