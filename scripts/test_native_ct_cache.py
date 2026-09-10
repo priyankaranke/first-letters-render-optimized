@@ -10,7 +10,7 @@ import threading
 import time
 import unittest
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 spec = importlib.util.spec_from_file_location('native_ct_cache', Path(__file__).resolve().parents[1] / 'pipeline/native_ct_cache.py')
 module = importlib.util.module_from_spec(spec)
@@ -136,6 +136,42 @@ class CacheChecks(unittest.TestCase):
         self.assertNotEqual(source, changed)
         self.error(409, self.cache.claim, changed, 'a', ['0/0.0.0'])
         self.error(403, self.cache.register_source, self.url + 'unapproved/')
+
+    def test_v3_discovery_uses_origin404_without_rekeying_v2(self):
+        source = self.cache.register_source(self.url)['source_key']
+        self.cache.claim(source, 'a', ['0/0.0.0'])
+        self.cache.prefetch('a')
+        before = self.cache.receipt('a')
+        server = module.make_server(self.cache, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{server.server_port}/{source}/'
+        try:
+            for key in ('zarr.json', '0/zarr.json', '1/zarr.json'):
+                for method in ('HEAD', 'GET'):
+                    with self.assertRaises(HTTPError) as missing:
+                        urlopen(Request(base + key, method=method))
+                    self.assertEqual(missing.exception.code, 404)
+                    missing.exception.close()
+                self.assertEqual(self.counts[key], 1)
+            self.assertEqual(self.cache.receipt('a'), before)
+            self.assertEqual(self.cache._path(source, '0/0.0.0').read_bytes(), self.body['0/0.0.0'])
+            self.assertEqual(self.cache.register_source(self.url)['source_key'], source)
+            # An undeclared discovery group must not be mistaken for sparsity.
+            with self.assertRaises(HTTPError) as invalid:
+                urlopen(Request(base + '2/zarr.json', method='HEAD'))
+            self.assertEqual(invalid.exception.code, 409)
+            invalid.exception.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+        # New identities must not expose an unexpected200 discovery document.
+        self.attrs += b'\n'
+        other = self.cache.register_source(self.url)['source_key']
+        self.body['0/zarr.json'] = b'{"zarr_format":3}'
+        self.error(409, self.cache.discovery_metadata, other, '0/zarr.json')
+        with self.cache.lock:
+            self.assertIsNone(self.cache.db.execute('SELECT 1 FROM metadata WHERE source=? AND key=?',
+                                                   (other, '0/zarr.json')).fetchone())
 
     def test_protected_capacity_and_non404_failure(self):
         self.cache.close()

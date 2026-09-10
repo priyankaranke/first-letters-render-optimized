@@ -248,6 +248,33 @@ class NativeCTCache:
             raise CacheError('Unknown source identity; register the immutable source first', 409)
         return row
 
+    def discovery_metadata(self, source, key):
+        """Honor v3 discovery only when the pinned v2 origin confirms absence.
+
+        A missing discovery document does not change the existing v2 metadata
+        identity or claims. An actual v3 document requires a new source policy;
+        never expose it to a client already sampling this pinned v2 source.
+        """
+        with self.lock:
+            origin = self._source(source)['url']
+            if key != 'zarr.json':
+                if not key.endswith('/zarr.json'):
+                    raise CacheError('Unsupported metadata discovery key', 400)
+                group = key.removesuffix('/zarr.json')
+                declared = self.db.execute('SELECT 1 FROM metadata WHERE source=? AND key=? AND status=200',
+                                           (source, group + '/.zarray')).fetchone()
+                if declared is None:
+                    raise CacheError('Discovery group is absent from the pinned source metadata', 409)
+            old = self.db.execute('SELECT status,body FROM metadata WHERE source=? AND key=?', (source, key)).fetchone()
+            if old is not None:
+                return old
+        status, body = self._metadata_fetch(origin + quote(key, safe='/'))
+        if status != 404:
+            raise CacheError('Origin publishes Zarr v3 metadata; a new source identity/policy is required', 409)
+        with self.lock:
+            self.db.execute('INSERT OR IGNORE INTO metadata VALUES (?,?,?,?)', (source, key, status, body))
+        return {'status': status, 'body': body}
+
     def _key(self, source, key):
         array = json.loads(self._source(source)['array_json'])
         if not isinstance(key, str) or not re.fullmatch(r'0/(?:\d+\.\d+\.\d+|\d+/\d+/\d+)', key):
@@ -570,6 +597,8 @@ def make_server(cache, host='127.0.0.1', port=23980):
                 with cache.lock:
                     cache._source(source)
                     meta = cache.db.execute('SELECT status,body FROM metadata WHERE source=? AND key=?', (source, key)).fetchone()
+                if meta is None and (key == 'zarr.json' or key.endswith('/zarr.json')):
+                    meta = cache.discovery_metadata(source, key)
                 if meta is not None:
                     self.send_bytes(meta['status'], meta['body'], head=head)
                     return

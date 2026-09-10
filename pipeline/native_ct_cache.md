@@ -21,6 +21,12 @@ served unchanged. Chunk data is restricted to in-bounds, explicitly claimed
 native group 0 keys; slash and dot requests canonicalize to its declared
 `dimension_separator`.
 
+VC may probe root or declared-group `zarr.json` with HEAD before opening v2.
+These discovery probes lazily fetch the origin and retain only a genuine404,
+without changing the pinned v2 identity or existing downloaded bytes. An
+unexpected200 returns409 and requires a new source identity/policy; it is never
+silently exposed as a different sampling format.
+
 ```python
 from native_ct_cache import CacheClient
 
@@ -64,9 +70,11 @@ hashes. Keep `cache.sqlite3` and its service directory when clearing payloads;
 the release API performs the authorized clearing while retaining these records.
 The process lock prevents two services from mutating one cache directory.
 
-Validation: `python scripts/test_native_ct_cache.py` runs three local synthetic
+Validation: `python scripts/test_native_ct_cache.py` runs four local synthetic
 HTTP checks, with no CT data. They cover exact metadata/bytes, shared fetches,
 dot/slash keys, explicit off-plan errors, last-claim and reader protection,
 restart/recreation receipts, persistent404, transient503 and truncation retries,
-changed-byte rejection, allowlisting and protected-capacity507. All pass.
+changed-byte rejection, allowlisting, protected-capacity507, and v3 HEAD/GET
+discovery with preserved v2 claims/bytes and explicit unexpected200 rejection.
+All pass.
 Real native CT prefetch/renderer coverage validation belongs to integration.
